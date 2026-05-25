@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git init *)",
+      "Bash(swift --version)",
+      "Bash(swift build *)",
+      "Bash(perl -i -pe 's/FileHandle\\\\.standardError\\\\.write\\\\\\(/writeStderr\\(/g' Sources/lutbake/main.swift)",
+      "Bash(swift test *)",
+      "Bash(.build/debug/lutbake --help)",
+      "Read(//Volumes/Extreme Pro/Phillipines + Japan/Videos/Osmo Nano/**)",
+      "Read(//Users/andrew/LUTs/**)",
+      "Bash(mkdir -p /tmp/lut_test_in /tmp/lut_test_out)",
+      "Bash(ln -sf \"/Volumes/Extreme Pro/Phillipines + Japan/Videos/Osmo Nano/DJI_20260507191255_0007_D.MP4\" /tmp/lut_test_in/source.MP4)",
+      "Read(//tmp/**)",
+      "Bash(ffprobe -v error -show_streams /tmp/lut_test_in/source.MP4)",
+      "Bash(ffprobe -v error -show_streams /tmp/lut_test_out/source.mp4)",
+      "Bash(ffprobe -v error -show_format /tmp/lut_test_out/source.mp4)"
+    ]
+  }
+}
