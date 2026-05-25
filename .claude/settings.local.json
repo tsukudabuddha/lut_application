@@ -14,7 +14,20 @@
       "Read(//tmp/**)",
       "Bash(ffprobe -v error -show_streams /tmp/lut_test_in/source.MP4)",
       "Bash(ffprobe -v error -show_streams /tmp/lut_test_out/source.mp4)",
-      "Bash(ffprobe -v error -show_format /tmp/lut_test_out/source.mp4)"
+      "Bash(ffprobe -v error -show_format /tmp/lut_test_out/source.mp4)",
+      "Bash(xargs -0 du -ch)",
+      "Bash(.build/release/lutbake --input /tmp/lut_test_in --output /tmp/lut_test_out --lut /Users/andrew/LUTs/DJI_DLogM_to_Rec709.cube --force)",
+      "Read(//private/tmp/lut_test_out/**)",
+      "Bash(ffprobe -v error -show_entries format_tags=creation_time /tmp/lut_test_in/source.MP4)",
+      "Bash(ffprobe -v error -show_entries format_tags=creation_time /tmp/lut_test_out/source.mp4)",
+      "Bash(ffprobe -v error -show_entries format_tags /tmp/lut_test_in/source.MP4)",
+      "Bash(ffprobe -v error -show_entries format_tags /tmp/lut_test_out/source.mp4)",
+      "Bash(swift /tmp/probe_meta.swift \"/Volumes/Extreme Pro/Phillipines + Japan/Videos/Osmo Nano/DJI_20260507191255_0007_D.MP4\")",
+      "Bash(ffprobe -v error -show_entries stream_tags=creation_time /tmp/lut_test_out/source.mp4)",
+      "Bash(swift /tmp/probe_meta.swift /tmp/lut_test_out/source.mp4)",
+      "Bash(ffprobe -v error -show_entries stream=codec_name,width,height,duration,nb_frames /tmp/lut_test_out/source.mp4)",
+      "Bash(ffprobe -v error -show_entries stream=codec_name,duration,nb_frames /tmp/lut_test_out/source.mp4)",
+      "Bash(iostat -d 1 2)"
     ]
   }
 }

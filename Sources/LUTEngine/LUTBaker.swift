@@ -143,6 +143,40 @@ public final class LUTBaker: @unchecked Sendable {
         lutFilter.setValue(lut.dimension, forKey: "inputCubeDimension")
         lutFilter.setValue(lut.data, forKey: "inputCubeData")
 
+        // Copy container metadata (creation date, location, camera tags) so the
+        // baked file is indistinguishable from the original to Photos/Finder.
+        // Best-effort: any per-format failure just drops that subset.
+        var sourceMetadata: [AVMetadataItem] = []
+        if let common = try? await asset.load(.commonMetadata) {
+            sourceMetadata.append(contentsOf: common)
+        }
+        if let formats = try? await asset.load(.availableMetadataFormats) {
+            for format in formats {
+                if let items = try? await asset.loadMetadata(for: format) {
+                    sourceMetadata.append(contentsOf: items)
+                }
+            }
+        }
+        // The capture time often lives only in mvhd.creation_time (exposed as
+        // AVAsset.creationDate), not as a metadata item. Re-emit it explicitly
+        // in both the common and QuickTime keyspaces so Photos/Finder pick it up.
+        if let creationDateItem = try? await asset.load(.creationDate),
+           let date = try? await creationDateItem.load(.dateValue) {
+            let commonItem = AVMutableMetadataItem()
+            commonItem.identifier = .commonIdentifierCreationDate
+            commonItem.value = date as NSDate
+            sourceMetadata.append(commonItem)
+
+            let qtItem = AVMutableMetadataItem()
+            qtItem.identifier = .quickTimeMetadataCreationDate
+            qtItem.value = ISO8601DateFormatter().string(from: date) as NSString
+            qtItem.dataType = kCMMetadataBaseDataType_UTF8 as String
+            sourceMetadata.append(qtItem)
+        }
+        if !sourceMetadata.isEmpty {
+            writer.metadata = sourceMetadata
+        }
+
         guard reader.startReading() else {
             throw LUTEngineError.readerSetupFailed(underlying: reader.error)
         }
@@ -194,6 +228,56 @@ public final class LUTBaker: @unchecked Sendable {
             throw LUTEngineError.processingFailed(
                 reason: writer.error?.localizedDescription ?? "writer failed"
             )
+        }
+
+        var sourceCreationDate: Date?
+        if let item = try? await asset.load(.creationDate) {
+            sourceCreationDate = try? await item.load(.dateValue)
+        }
+        // Patch first — the patcher opens the file for writing, which would
+        // otherwise reset the filesystem modification time copied below.
+        await Self.patchOutputTimestamps(
+            output: output,
+            inputForFallback: input,
+            preferredCreationDate: sourceCreationDate
+        )
+        Self.copyFilesystemTimestamps(from: input, to: output)
+    }
+
+    private static func patchOutputTimestamps(
+        output: URL,
+        inputForFallback: URL,
+        preferredCreationDate: Date?
+    ) async {
+        // Resolve a best-effort capture date: explicit metadata first, then
+        // filesystem birthtime, then modification time.
+        var creationDate: Date? = preferredCreationDate
+        var modificationDate: Date?
+        let resolved = inputForFallback.resolvingSymlinksInPath()
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: resolved.path) {
+            if creationDate == nil { creationDate = attrs[.creationDate] as? Date }
+            modificationDate = attrs[.modificationDate] as? Date
+        }
+        if modificationDate == nil { modificationDate = creationDate }
+        guard let creation = creationDate, let modification = modificationDate else { return }
+        try? MP4TimestampPatcher.patch(
+            url: output,
+            creationDate: creation,
+            modificationDate: modification
+        )
+    }
+
+    private static func copyFilesystemTimestamps(from source: URL, to destination: URL) {
+        // Resolve symlinks so we read the real file's birthtime, not the link's.
+        let resolved = source.resolvingSymlinksInPath()
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: resolved.path) else {
+            return
+        }
+        var preserve: [FileAttributeKey: Any] = [:]
+        if let d = attrs[.creationDate] { preserve[.creationDate] = d }
+        if let d = attrs[.modificationDate] { preserve[.modificationDate] = d }
+        if !preserve.isEmpty {
+            try? FileManager.default.setAttributes(preserve, ofItemAtPath: destination.path)
         }
     }
 

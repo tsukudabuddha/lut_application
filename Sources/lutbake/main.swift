@@ -1,10 +1,70 @@
 import ArgumentParser
+import Darwin
+import Dispatch
 import Foundation
 import LUTEngine
 
 @inline(__always)
 func writeStderr(_ s: String) {
     FileHandle.standardError.write(Data(s.utf8))
+}
+
+final class AggregateProgress: @unchecked Sendable {
+    private let startTime = Date()
+    private var completedSource: TimeInterval = 0
+    private let lock = NSLock()
+
+    func record(clipDuration: TimeInterval) -> (totalSource: TimeInterval, ratio: Double) {
+        lock.lock(); defer { lock.unlock() }
+        completedSource += clipDuration
+        let elapsed = max(Date().timeIntervalSince(startTime), 0.001)
+        return (completedSource, completedSource / elapsed)
+    }
+}
+
+final class ActiveOutputs: @unchecked Sendable {
+    private var urls: Set<URL> = []
+    private let lock = NSLock()
+
+    func add(_ url: URL) {
+        lock.lock(); defer { lock.unlock() }
+        urls.insert(url)
+    }
+
+    func remove(_ url: URL) {
+        lock.lock(); defer { lock.unlock() }
+        urls.remove(url)
+    }
+
+    func drain() -> [URL] {
+        lock.lock(); defer { lock.unlock() }
+        let snapshot = Array(urls)
+        urls.removeAll()
+        return snapshot
+    }
+}
+
+/// Keeps DispatchSourceSignal references alive for the lifetime of the process.
+nonisolated(unsafe) var installedSignalSources: [DispatchSourceSignal] = []
+
+func installCleanupSignalHandlers(active: ActiveOutputs) {
+    let handler: (Int32, Int32) -> Void = { signo, exitCode in
+        signal(signo, SIG_IGN)
+        let src = DispatchSource.makeSignalSource(signal: signo, queue: .global())
+        src.setEventHandler {
+            let partials = active.drain()
+            writeStderr("\n\nInterrupted — cleaning up \(partials.count) partial output(s)...\n")
+            for url in partials {
+                try? FileManager.default.removeItem(at: url)
+                writeStderr("  removed: \(url.lastPathComponent)\n")
+            }
+            Darwin.exit(exitCode)
+        }
+        src.resume()
+        installedSignalSources.append(src)
+    }
+    handler(SIGINT, 130)
+    handler(SIGTERM, 143)
 }
 
 func formatDuration(_ seconds: Double) -> String {
@@ -88,30 +148,39 @@ struct Lutbake: AsyncParsableCommand {
 
         let total = items.count
         let counter = AtomicCounter()
+        let aggregate = AggregateProgress()
+        let active = ActiveOutputs()
         let batchStart = Date()
+        installCleanupSignalHandlers(active: active)
 
         let results = try await processor.run(
             items: items,
             outputDirectory: outputURL,
             itemStarted: { item, clipDuration in
+                active.add(item.output)
                 writeStderr("→ \(item.input.lastPathComponent) (\(formatDuration(clipDuration)) clip)\n")
             },
             itemFinished: { result in
+                active.remove(result.item.output)
                 let n = counter.increment()
                 let prefix = "[\(n)/\(total)]"
                 switch result.status {
                 case .completed(let processingTime, let clipDuration):
-                    let ratio = clipDuration > 0 ? clipDuration / processingTime : 0
-                    let ratioStr = ratio > 0 ? String(format: "%.1f×", ratio) : "—"
+                    let perJobRatio = clipDuration > 0 ? clipDuration / processingTime : 0
+                    let perJobStr = perJobRatio > 0 ? String(format: "%.1f×", perJobRatio) : "—"
+                    let (totalSource, aggRatio) = aggregate.record(clipDuration: clipDuration)
+                    let aggStr = String(format: "%.1f×", aggRatio)
                     writeStderr(
                         "\(prefix) ✓ \(result.item.input.lastPathComponent) "
-                        + "(\(formatDuration(clipDuration)) clip → \(formatDuration(processingTime)), \(ratioStr) realtime)\n"
+                        + "(\(formatDuration(clipDuration)) clip → \(formatDuration(processingTime)), \(perJobStr) per-job)  "
+                        + "[aggregate: \(formatDuration(totalSource)) at \(aggStr) realtime]\n"
                     )
                 case .skipped(let reason):
                     writeStderr(
                         "\(prefix) - \(result.item.input.lastPathComponent) [\(reason)]\n"
                     )
                 case .failed(let err):
+                    try? FileManager.default.removeItem(at: result.item.output)
                     writeStderr(
                         "\(prefix) ✗ \(result.item.input.lastPathComponent): \(err)\n"
                     )
