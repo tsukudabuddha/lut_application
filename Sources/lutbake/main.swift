@@ -100,6 +100,9 @@ struct Lutbake: AsyncParsableCommand {
     @Flag(name: [.short, .long], help: "Overwrite existing output files.")
     var force: Bool = false
 
+    @Flag(help: "Process the smallest source files first (uses file size as a duration proxy).")
+    var smallFirst: Bool = false
+
     @Flag(help: "Print what would happen without processing anything.")
     var dryRun: Bool = false
 
@@ -128,7 +131,7 @@ struct Lutbake: AsyncParsableCommand {
             force: force
         )
 
-        let items = try processor.discover(
+        var items = try processor.discover(
             inputDirectory: inputURL,
             outputDirectory: outputURL,
             outputExtension: settings.container.fileExtension
@@ -136,6 +139,15 @@ struct Lutbake: AsyncParsableCommand {
 
         writeStderr("Found \(items.count) source video(s) in \(inputURL.path)\n")
         if items.isEmpty { return }
+
+        if smallFirst {
+            let sized = items.map { item -> (BatchItem, Int64) in
+                let size = (try? FileManager.default.attributesOfItem(atPath: item.input.path)[.size] as? Int64) ?? 0
+                return (item, size)
+            }
+            items = sized.sorted { $0.1 < $1.1 }.map { $0.0 }
+            writeStderr("Ordering smallest first (by file size)\n")
+        }
 
         if dryRun {
             for item in items {
