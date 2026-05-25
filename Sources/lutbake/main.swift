@@ -147,6 +147,13 @@ struct Lutbake: AsyncParsableCommand {
             }
             items = sized.sorted { $0.1 < $1.1 }.map { $0.0 }
             writeStderr("Ordering smallest first (by file size)\n")
+        } else {
+            let dated = items.map { item -> (BatchItem, Date) in
+                let date = (try? FileManager.default.attributesOfItem(atPath: item.input.path)[.creationDate] as? Date) ?? .distantPast
+                return (item, date)
+            }
+            items = dated.sorted { $0.1 < $1.1 }.map { $0.0 }
+            writeStderr("Ordering by creation date (oldest first)\n")
         }
 
         if dryRun {
